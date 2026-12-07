@@ -1,20 +1,17 @@
-//! SigmaOS-boot-failure-recovery — CLI over the persistent recovery store.
+//! SigmaOS-boot-failure-recovery — boot health report CLI.
 //!
 //! Commands:
-//!   recovery add <id> <name> [kind] [detail]
-//!   recovery list
-//!   event add <id> <subject> [detail] [timestamp]
-//!   event list
-//!   stats
+//!   recover report [--json]
+//!   recover errors
+//!   recover units
+//!   recover suggest
 //!
-//! Store location: `--store PATH`, `$SIGMAOS_BOOT_FAILURE_RECOVERY_STORE`, else
-//! `$XDG_STATE_HOME/sigmaos/boot-failure-recovery.db`.
+//! Read-only diagnostics: journal errors this boot + failed systemd
+//! units + recovery suggestions.
 
-use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use boot_failure_recovery::{BootFailureRecovery, Event, Recovery};
+use boot_failure_recovery::{collect, BootReport};
 
 fn fail(msg: impl std::fmt::Display) -> ExitCode {
     eprintln!("sigmaos-boot-failure-recovery: {msg}");
@@ -23,53 +20,21 @@ fn fail(msg: impl std::fmt::Display) -> ExitCode {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: sigmaos-boot-failure-recovery [--store PATH] <command>\n\
+        "usage: sigmaos-boot-failure-recovery <command>\n\
          \n\
          commands:\n\
-         \x20 recovery add <id> <name> [kind] [detail]\n\
-         \x20 recovery list\n\
-         \x20 event add <id> <subject> [detail] [timestamp]\n\
-         \x20 event list\n\
-         \x20 stats"
+         \x20 report [--json]\n\
+         \x20 errors\n\
+         \x20 units\n\
+         \x20 suggest"
     );
     std::process::exit(2);
 }
 
-fn store_path(args: &[String]) -> Result<(PathBuf, Vec<String>), ExitCode> {
-    let mut path = std::env::var("SIGMAOS_BOOT_FAILURE_RECOVERY_STORE")
-        .map(PathBuf::from)
-        .ok()
-        .or_else(|| {
-            std::env::var("XDG_STATE_HOME")
-                .ok()
-                .map(|d| PathBuf::from(d).join("sigmaos/boot-failure-recovery.db"))
-        })
-        .or_else(|| {
-            std::env::var("HOME")
-                .ok()
-                .map(|h| PathBuf::from(h).join(".local/state/sigmaos/boot-failure-recovery.db"))
-        })
-        .unwrap_or_else(|| PathBuf::from("boot-failure-recovery.db"));
-    let mut rest = Vec::new();
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        if a == "--store" {
-            match it.next() {
-                Some(p) => path = PathBuf::from(p),
-                None => return Err(fail("--store requires a path")),
-            }
-        } else {
-            rest.push(a.clone());
-        }
+fn print_counts(r: &BootReport) {
+    for (class, n) in r.class_counts() {
+        println!("{class:?}: {n}");
     }
-    Ok((path, rest))
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 fn main() -> ExitCode {
@@ -77,88 +42,74 @@ fn main() -> ExitCode {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         usage();
     }
-    let (path, rest) = match store_path(&args) {
-        Ok(v) => v,
-        Err(code) => return code,
+    let Some((cmd, rest)) = args.split_first() else {
+        usage();
     };
-    let mut store = match BootFailureRecovery::load_from(&path) {
-        Ok(s) => s,
-        Err(e) => return fail(format!("cannot load {}: {e}", path.display())),
+    let report = match collect() {
+        Ok(r) => r,
+        Err(e) => return fail(e),
     };
-    let (cmd, rest) = match rest.split_first() {
-        Some((c, sub)) => (c.as_str(), sub),
-        None => usage(),
-    };
-
-    let mut dirty = false;
-    match cmd {
-        "recovery" => match rest.first().map(String::as_str) {
-            Some("add") => {
-                let (id, name) = match (rest.get(1), rest.get(2)) {
-                    (Some(i), Some(n)) => (i.clone(), n.clone()),
-                    _ => usage(),
-                };
-                let kind = rest.get(3).cloned().unwrap_or_else(|| "default".into());
-                let detail = rest.get(4).cloned().unwrap_or_default();
-                match store.add_recovery(Recovery {
-                    id,
-                    name,
-                    kind,
-                    detail,
-                }) {
-                    Ok(()) => dirty = true,
-                    Err(e) => return fail(e),
+    match cmd.as_str() {
+        "report" => {
+            if rest.iter().any(|a| a == "--json") {
+                println!(
+                    "{{\"healthy\": {}, \"errors\": {}, \"failed_units\": {}}}",
+                    report.is_healthy(),
+                    report.errors.len(),
+                    report.failed_units.len()
+                );
+            } else {
+                println!(
+                    "boot report: {}",
+                    if report.is_healthy() {
+                        "healthy"
+                    } else {
+                        "issues found"
+                    }
+                );
+                println!(
+                    "journal errors (err..alert, this boot): {}",
+                    report.errors.len()
+                );
+                println!("failed units: {}", report.failed_units.len());
+                print_counts(&report);
+                for e in report.errors.iter().take(10) {
+                    println!("  err: {}", e.message);
+                }
+                if report.errors.len() > 10 {
+                    println!("  ... ({} more)", report.errors.len() - 10);
+                }
+                for u in &report.failed_units {
+                    println!("  unit: {} ({})", u.unit, u.description);
+                }
+                let sugg = report.suggestions();
+                if !sugg.is_empty() {
+                    println!("suggestions:");
+                    for s in sugg {
+                        println!("  - {s}");
+                    }
                 }
             }
-            Some("list") => {
-                for it in store.recoverys() {
-                    println!("{}\t{}\t{}\t{}", it.id, it.name, it.kind, it.detail);
-                }
+            ExitCode::SUCCESS
+        }
+        "errors" => {
+            for e in &report.errors {
+                println!("{}", e.message);
             }
-            _ => usage(),
-        },
-        "event" => match rest.first().map(String::as_str) {
-            Some("add") => {
-                let (id, subject) = match (rest.get(1), rest.get(2)) {
-                    (Some(i), Some(s)) => (i.clone(), s.clone()),
-                    _ => usage(),
-                };
-                let detail = rest.get(3).cloned().unwrap_or_default();
-                let timestamp = match rest.get(4) {
-                    Some(t) => match t.parse::<u64>() {
-                        Ok(v) => v,
-                        Err(_) => return fail(format!("invalid timestamp: {t}")),
-                    },
-                    None => now(),
-                };
-                match store.add_event(Event {
-                    id,
-                    subject,
-                    detail,
-                    timestamp,
-                }) {
-                    Ok(()) => dirty = true,
-                    Err(e) => return fail(e),
-                }
+            ExitCode::SUCCESS
+        }
+        "units" => {
+            for u in &report.failed_units {
+                println!("{:<45} {} {} {}", u.unit, u.load, u.active, u.sub);
             }
-            Some("list") => {
-                for e in store.events() {
-                    println!("{}\t{}\t{}\t{}", e.id, e.subject, e.timestamp, e.detail);
-                }
+            ExitCode::SUCCESS
+        }
+        "suggest" => {
+            for s in report.suggestions() {
+                println!("{s}");
             }
-            _ => usage(),
-        },
-        "stats" => {
-            println!("recoverys: {}", store.recovery_count());
-            println!("events: {}", store.event_count());
+            ExitCode::SUCCESS
         }
         _ => usage(),
     }
-
-    if dirty {
-        if let Err(e) = store.save_to(&path) {
-            return fail(format!("cannot save {}: {e}", path.display()));
-        }
-    }
-    ExitCode::SUCCESS
 }
