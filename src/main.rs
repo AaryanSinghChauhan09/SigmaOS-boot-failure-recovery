@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! SigmaOS-boot-failure-recovery — boot health report CLI.
 //!
 //! Commands:
