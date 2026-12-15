@@ -19,17 +19,22 @@ fn fail(msg: impl std::fmt::Display) -> ExitCode {
     ExitCode::FAILURE
 }
 
-fn usage() -> ! {
-    eprintln!(
-        "usage: sigmaos-boot-failure-recovery <command>\n\
+const USAGE: &str = "usage: sigmaos-boot-failure-recovery <command>\n\
          \n\
          commands:\n\
          \x20 report [--json]\n\
          \x20 errors\n\
          \x20 units\n\
-         \x20 suggest"
-    );
+         \x20 suggest";
+
+fn usage() -> ! {
+    eprintln!("{USAGE}");
     std::process::exit(2);
+}
+
+fn help() -> ! {
+    println!("{USAGE}");
+    std::process::exit(0);
 }
 
 fn print_counts(r: &BootReport) {
@@ -41,7 +46,7 @@ fn print_counts(r: &BootReport) {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        usage();
+        help();
     }
     let Some((cmd, rest)) = args.split_first() else {
         usage();
