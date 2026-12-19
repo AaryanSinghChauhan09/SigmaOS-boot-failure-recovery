@@ -1,6 +1,6 @@
 ---
 name: sigmaos-boot-failure-recovery-maintenance
-description: Maintain SigmaOS-boot-failure-recovery (system): boot failure recovery component
+description: "Maintain SigmaOS-boot-failure-recovery (system): boot failure recovery component"
 ---
 
 # SigmaOS-boot-failure-recovery Maintenance & Parity Skill
