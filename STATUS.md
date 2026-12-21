@@ -4,7 +4,7 @@
 
 ## 1. Current Working Status
 
-- **Description:** boot failure recovery component
+- **Description:** boot health diagnostics
 - **Working State:** **Implemented & Tested**
 - **Component Metadata:** Name `SigmaOS-boot-failure-recovery` · Version `0.1.0` · Kind `boot` · Category `Boot`
 - **Declared Maturity:** `Implemented` | **Active Registry (`COMPONENTS-ACTIVE.toml`):** No
