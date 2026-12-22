@@ -3,7 +3,7 @@ name = "SigmaOS-boot-failure-recovery"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "SigmaOS boot-failure-recovery component - boot"
+description = "boot health diagnostics"
 
 [lib]
 name = "boot_failure_recovery"
